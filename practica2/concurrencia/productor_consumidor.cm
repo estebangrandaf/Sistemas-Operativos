@@ -1,0 +1,58 @@
+const int TAM_BUFFER = 5; // Buffer limitado de 5 posiciones
+int buffer[TAM_BUFFER];
+int entrada = 0;
+int salida = 0;   
+
+// Semaforos para sincronizacion y exclusion mutua
+semaphore mutex;  // Controla el acceso en exclusion mutua al buffer
+semaphore huecos; // Cuenta los espacios libres disponibles
+semaphore items;  // Cuenta los datos listos para ser leidos
+
+void productor() {
+    int i;
+    int dato;
+    
+    for (i = 0; i < 10; i++) {
+        dato = i + 1;
+        
+        wait(huecos); // Espera si el buffer esta lleno
+        wait(mutex);  // Entra en la seccion critica
+        
+        buffer[entrada] = dato;
+        cout << "Productor guarda el dato " << dato << " en la posicion " << entrada << endl;
+        entrada = (entrada + 1) % TAM_BUFFER;
+        
+        signal(mutex); // Sale de la seccion critica
+        signal(items); // Avisa al consumidor de que hay un dato nuevo
+    }
+}
+
+void consumidor() {
+    int i;
+    int dato_leido;
+    
+    for (i = 0; i < 10; i++) {
+        wait(items);  // Espera si el buffer esta vacio
+        wait(mutex);  // Entra en la seccion critica
+        
+        dato_leido = buffer[salida];
+        cout << "Consumidor saca el dato " << dato_leido << " de la posicion " << salida << endl;
+        salida = (salida + 1) % TAM_BUFFER;
+        
+        signal(mutex);  // Sale de la seccion critica
+        signal(huecos); // Avisa al productor de que queda un hueco libre
+    }
+}
+
+void main() {
+    // Inicializacion de los semaforos
+    initialsem(mutex, 1);
+    initialsem(huecos, TAM_BUFFER);
+    initialsem(items, 0);
+    
+    // Lanzamos ambos procesos de forma concurrente
+    cobegin {
+        productor();
+        consumidor();
+    }
+}
