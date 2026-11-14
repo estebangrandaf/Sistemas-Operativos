@@ -2,73 +2,87 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-#include <sys/types.h>
-#include <sys/socket.h>
-#include <netinet/in.h>
+#include <fcntl.h>
 #include <arpa/inet.h>
+#include <sys/socket.h>
 
+#define IP_SERVIDOR "127.0.0.1"
 #define PUERTO 9999
-#define IP_SERVIDOR "127.0.0.1" // Nos conectamos a nuestro propio ordenador de momento
+#define TAM_BLOQUE 1024
+#define ARCHIVO_DESTINO "Google_recibido.html"
 
-int main() {
-    int socket_cliente;
-    struct sockaddr_in direccion_servidor;
+// Funcion auxiliar para centralizar el manejo de errores
+void error_fatal(const char *mensaje) {
+    perror(mensaje);
+    exit(EXIT_FAILURE);
+}
 
-    // Crear el enchufe (socket) del cliente
-    socket_cliente = socket(AF_INET, SOCK_STREAM, 0);
-    if (socket_cliente < 0) {
-        perror("Error: No se pudo crear el socket del cliente");
-        exit(EXIT_FAILURE);
+// Crea el socket y establece la conexion TCP con el servidor
+int conectar_al_servidor(const char *ip, int puerto) {
+    int sock_cliente;
+    struct sockaddr_in dir_servidor;
+
+    sock_cliente = socket(AF_INET, SOCK_STREAM, 0);
+    if (sock_cliente < 0) {
+        error_fatal("Error al crear el socket del cliente");
     }
 
-    // Configurar a donde nos vamos a conectar
-    memset(&direccion_servidor, 0, sizeof(direccion_servidor));
-    direccion_servidor.sin_family = AF_INET;
-    direccion_servidor.sin_port = htons(PUERTO);
-    
-    // Convertir la IP a formato de red para que el socket la entienda
-    if (inet_pton(AF_INET, IP_SERVIDOR, &direccion_servidor.sin_addr) <= 0) {
-        perror("Error: IP no valida o no soportada");
-        close(socket_cliente);
-        exit(EXIT_FAILURE);
+    memset(&dir_servidor, 0, sizeof(dir_servidor));
+    dir_servidor.sin_family = AF_INET;
+    dir_servidor.sin_port = htons(puerto);
+
+    if (inet_pton(AF_INET, ip, &dir_servidor.sin_addr) <= 0) {
+        close(sock_cliente);
+        error_fatal("Direccion IP invalida");
     }
 
-    // Conectar al servidor
-    printf("Conectando al servidor en %s:%d...\n", IP_SERVIDOR, PUERTO);
-    if (connect(socket_cliente, (struct sockaddr *)&direccion_servidor, sizeof(direccion_servidor)) < 0) {
-        perror("Error de conexion. Comprueba que el servidor esta encendido");
-        close(socket_cliente);
-        exit(EXIT_FAILURE);
+    if (connect(sock_cliente, (struct sockaddr *)&dir_servidor, sizeof(dir_servidor)) < 0) {
+        close(sock_cliente);
+        error_fatal("Error al conectar con el servidor");
     }
 
-    printf("¡Conectado con exito al servidor!\n");
+    return sock_cliente;
+}
 
-    // Creamos un archivo nuevo para guardar lo que nos llegue
-    FILE *archivo = fopen("Google_recibido.html", "w");
-    if (archivo == NULL) {
-        perror("Error al crear el archivo de destino");
-        close(socket_cliente);
-        exit(EXIT_FAILURE);
-    }
-
-    char buffer[1024];
+// Recibe los bloques de 1024 bytes del socket y los guarda en disco
+void recibir_fichero(int sock_cliente, const char *nombre_destino) {
+    int fd;
+    char buffer[TAM_BLOQUE];
     ssize_t bytes_recibidos;
+    size_t total_bytes = 0;
 
-    printf("Recibiendo datos del servidor...\n");
+    fd = open(nombre_destino, O_CREAT | O_WRONLY | O_TRUNC, 0666);
+    if (fd < 0) {
+        close(sock_cliente);
+        error_fatal("Error al crear el fichero de destino");
+    }
 
-    // Leemos del enchufe en bloques de 1KB y los escribimos en nuestro archivo
-    while ((bytes_recibidos = read(socket_cliente, buffer, sizeof(buffer))) > 0) {
-        fwrite(buffer, 1, bytes_recibidos, archivo);
+    while ((bytes_recibidos = read(sock_cliente, buffer, TAM_BLOQUE)) > 0) {
+        if (write(fd, buffer, bytes_recibidos) < 0) {
+            close(fd);
+            close(sock_cliente);
+            error_fatal("Error al escribir en el fichero local");
+        }
+        total_bytes += bytes_recibidos;
     }
 
     if (bytes_recibidos < 0) {
-        perror("Error al leer los datos del socket");
+        perror("Error durante la lectura del socket");
     } else {
-        printf("Archivo descargado correctamente como 'Google_recibido.html'\n");
+        printf("Recepcion completada: %zu bytes guardados en '%s'.\n", total_bytes, nombre_destino);
     }
 
-    fclose(archivo);
-    
-    close(socket_cliente);
+    close(fd);
+}
+
+int main() {
+    int sock_cliente;
+
+    printf("Conectando al servidor %s:%d...\n", IP_SERVIDOR, PUERTO);
+    sock_cliente = conectar_al_servidor(IP_SERVIDOR, PUERTO);
+
+    recibir_fichero(sock_cliente, ARCHIVO_DESTINO);
+
+    close(sock_cliente);
     return 0;
 }
