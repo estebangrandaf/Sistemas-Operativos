@@ -1,29 +1,73 @@
-const int TAM_BUFFER = 5; // Buffer limitado de 5 posiciones
+const int TAM_BUFFER = 5;
+
+// Codigos exactos de figuras en jBACI
+const int CIRCLE    = 1;
+const int LINE      = 2;
+const int RECTANGLE = 3;
+
+// Codigos exactos de colores en jBACI
+const int WHITE  = 0;
+const int RED    = 1;
+const int BLACK  = 2; // Gris oscuro para la caja del semaforo
+const int BLUE   = 3;
+const int YELLOW = 4;
+const int GREEN  = 5; // 5 es el verde en jBACI
+
+// Variables del buffer circular
 int buffer[TAM_BUFFER];
 int entrada = 0;
 int salida = 0;
 
-// Semaforos para sincronizacion y exclusion mutua
-semaphore mutex;  // Controla el acceso en exclusion mutua al buffer
-semaphore huecos; // Cuenta los espacios libres disponibles
-semaphore items;  // Cuenta los datos listos para ser leidos
+// Semaforos logicos
+semaphore mutex;
+semaphore huecos;
+semaphore items;
 
-// Inicializa los semaforos con sus valores de partida
-void inicializar_semaforos() {
+void init_sems() {
     initialsem(mutex, 1);
     initialsem(huecos, TAM_BUFFER);
     initialsem(items, 0);
 }
 
-// Operacion modular para depositar un elemento en el buffer circular
-void insertar_en_buffer(int dato) {
+// Dibuja el semaforo vertical: carcasa rectangular gris oscuro y 3 circulos dentro
+void init_graf() {
+    // Carcasa rectangular gris oscuro (x=160, y=40, ancho=110, alto=290)
+    create(1, RECTANGLE, BLACK, 160, 40, 110, 290);
+
+    // Tres luces redondas (diametro 70x70) centradas dentro de la carcasa
+    create(11, CIRCLE, RED,    180, 60,  70, 70); // Luz Roja (arriba)
+    create(12, CIRCLE, YELLOW, 180, 150, 70, 70); // Luz Amarilla (centro)
+    create(13, CIRCLE, GREEN,  180, 240, 70, 70); // Luz Verde (abajo)
+}
+
+// Cambia la luz activa: 0 = Rojo, 1 = Amarillo, 2 = Verde, 3 = Las tres encendidas
+void luz_sem(int estado) {
+    if (estado == 0) {
+        changecolor(11, RED);
+        changecolor(12, WHITE);
+        changecolor(13, WHITE);
+    } else if (estado == 1) {
+        changecolor(11, WHITE);
+        changecolor(12, YELLOW);
+        changecolor(13, WHITE);
+    } else if (estado == 2) {
+        changecolor(11, WHITE);
+        changecolor(12, WHITE);
+        changecolor(13, GREEN);
+    } else {
+        changecolor(11, RED);
+        changecolor(12, YELLOW);
+        changecolor(13, GREEN);
+    }
+}
+
+void insertar(int dato) {
     buffer[entrada] = dato;
     cout << "Productor guarda el dato " << dato << " en la posicion " << entrada << endl;
     entrada = (entrada + 1) % TAM_BUFFER;
 }
 
-// Operacion modular para retirar un elemento del buffer circular
-void extraer_de_buffer() {
+void extraer() {
     int dato_leido;
     dato_leido = buffer[salida];
     cout << "Consumidor saca el dato " << dato_leido << " de la posicion " << salida << endl;
@@ -33,40 +77,49 @@ void extraer_de_buffer() {
 void productor() {
     int i;
     int dato;
-    
+
     for (i = 0; i < 10; i++) {
         dato = i + 1;
-        
-        wait(huecos); // Espera si el buffer esta lleno
-        wait(mutex);  // Entra en la seccion critica
-        
-        insertar_en_buffer(dato);
-        
-        signal(mutex); // Sale de la seccion critica
-        signal(items); // Avisa al consumidor de que hay un dato nuevo
+
+        wait(huecos);
+        luz_sem(1); // Amarillo al pedir paso
+        wait(mutex);
+        luz_sem(0); // Rojo en seccion critica
+
+        insertar(dato);
+
+        luz_sem(2); // Verde al salir
+        signal(mutex);
+        signal(items);
     }
 }
 
 void consumidor() {
     int i;
-    
+
     for (i = 0; i < 10; i++) {
-        wait(items);  // Espera si el buffer esta vacio
-        wait(mutex);  // Entra en la seccion critica
-        
-        extraer_de_buffer();
-        
-        signal(mutex);  // Sale de la seccion critica
-        signal(huecos); // Avisa al productor de que queda un hueco libre
+        wait(items);
+        luz_sem(1); // Amarillo al pedir paso
+        wait(mutex);
+        luz_sem(0); // Rojo en seccion critica
+
+        extraer();
+
+        luz_sem(2); // Verde al salir
+        signal(mutex);
+        signal(huecos);
     }
 }
 
 void main() {
-    inicializar_semaforos();
-    
-    // Lanzamos ambos procesos de forma concurrente
+    init_sems();
+    init_graf();
+
     cobegin {
         productor();
         consumidor();
     }
+
+    // Al finalizar deja las 3 luces encendidas (Rojo, Amarillo y Verde)
+    luz_sem(3);
 }
